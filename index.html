@@ -3,98 +3,113 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Diagram Navy Motion</title>
+<title>Taman Motion</title>
 <style>
-body{margin:0;background:#050c1c;color:#dbe7ff;font:15px system-ui,sans-serif;text-align:center}
-canvas{width:100%;max-width:1100px;aspect-ratio:16/9;display:block;margin:auto;cursor:pointer}
-button{margin:14px;padding:12px 20px;border:0;border-radius:8px;background:#4fd1ff;color:#06122b;font-weight:600}
+body{margin:0;padding:12px;background:#f3f7ee;color:#24351f;font:15px system-ui,sans-serif;text-align:center}
+canvas{width:100%;max-width:1100px;aspect-ratio:16/9;display:block;margin:12px auto;background:#dfe8d8;cursor:pointer}
+label{display:inline-block;margin:6px;padding:8px;background:#fff;border-radius:8px}
+input{display:block;max-width:220px}
+button{padding:12px 20px;border:0;border-radius:8px;background:#2f6b3a;color:#fff;font-weight:600}
 </style>
 </head>
 <body>
+<div>
+<label>Background<input type="file" id="bg" accept="image/png,image/jpeg"></label>
+<label>Kupu-kupu<input type="file" id="kupu" accept="image/png"></label>
+<label>Bunga<input type="file" id="bunga" accept="image/png"></label>
+<label>Ladybug<input type="file" id="lady" accept="image/png"></label>
+<label>Pumpkin<input type="file" id="pump" accept="image/png"></label>
+</div>
 <canvas id="c" width="3840" height="2160"></canvas>
-<p id="s">Klik gambar untuk memutar animasi.</p>
+<p id="s">Pilih PNG, lalu klik gambar untuk memutar.</p>
 <button id="b">Simpan MP4 4K</button>
 
 <script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.js"></script>
 <script>
-// Bagian yang boleh kamu ubah
-const BG = ['#06122b', '#102a5c'];              // navy gradasi
-const BAR = ['#2f6bff', '#6ee7ff'];             // warna batang (bawah, atas)
-const HEIGHTS = [.18, .27, .38, .50, .64, .80]; // tinggi tiap batang
-const DUR = 15, FPS = 30;
+// ATUR POSISI DI SINI. x, y = titik di layar 3840x2160. s = ukuran (px)
+const BUNGA = [{x:350,y:2140,s:800},{x:900,y:2160,s:560},{x:3450,y:2150,s:760}];
+const PUMPKIN = [{x:2850,y:2080,s:620},{x:2300,y:2120,s:420}];
+const KUPU = [{x:800,s:380,fase:0},{x:2100,s:280,fase:.4},{x:3100,s:330,fase:.72}];
+const LADYBUG = {y:2030,s:220,putar:90}; // putar: derajat. 90 = kepala PNG menghadap atas
+const DUR = 15, FPS = 30, W = 3840, H = 2160, TAU = Math.PI * 2;
 
 const c = document.getElementById('c'), x = c.getContext('2d');
-const s = document.getElementById('s');
-const W = 3840, H = 2160;
-const ease = v => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+const s = document.getElementById('s'), img = {};
 
-// Noise halus agar gradasi tidak bergaris
-const noise = document.createElement('canvas');
-noise.width = noise.height = 256;
-const nx = noise.getContext('2d'), img = nx.createImageData(256, 256);
-for (let i = 0; i < img.data.length; i += 4) {
-  img.data[i] = img.data[i+1] = img.data[i+2] = Math.random() * 255;
-  img.data[i+3] = 5;
+// Buang area transparan di sekeliling PNG
+function trim(im) {
+  const k = Math.min(1, 1000 / Math.max(im.width, im.height));
+  const t = document.createElement('canvas');
+  t.width = Math.round(im.width * k); t.height = Math.round(im.height * k);
+  const g = t.getContext('2d', {willReadFrequently:true});
+  g.drawImage(im, 0, 0, t.width, t.height);
+  const d = g.getImageData(0, 0, t.width, t.height).data;
+  let x0 = t.width, y0 = t.height, x1 = 0, y1 = 0;
+  for (let j = 0; j < t.height; j++) for (let i = 0; i < t.width; i++)
+    if (d[(j * t.width + i) * 4 + 3] > 10) {
+      x0 = Math.min(x0, i); x1 = Math.max(x1, i + 1);
+      y0 = Math.min(y0, j); y1 = Math.max(y1, j + 1);
+    }
+  if (x1 <= x0) return im;
+  const o = document.createElement('canvas');
+  o.width = Math.round((x1 - x0) / k); o.height = Math.round((y1 - y0) / k);
+  o.getContext('2d').drawImage(im, x0 / k, y0 / k, o.width, o.height, 0, 0, o.width, o.height);
+  return o;
 }
-nx.putImageData(img, 0, 0);
-const grain = x.createPattern(noise, 'repeat');
 
-function glow(cx, cy, r, rgb, a) {
-  const g = x.createRadialGradient(cx, cy, 0, cx, cy, r);
-  g.addColorStop(0, `rgba(${rgb},${a})`);
-  g.addColorStop(1, `rgba(${rgb},0)`);
-  x.fillStyle = g;
-  x.fillRect(cx - r, cy - r, r * 2, r * 2);
+['bg','kupu','bunga','lady','pump'].forEach(id => {
+  document.getElementById(id).onchange = async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const im = await createImageBitmap(f);
+    img[id] = id === 'bg' ? im : trim(im);
+    draw(3);
+  };
+});
+
+// Gambar dengan titik putar (ax, ay) di dalam gambar
+function put(im, px, py, size, rot, ax = .5, ay = .5, sx = 1) {
+  const k = size / Math.max(im.width, im.height);
+  const w = im.width * k, h = im.height * k;
+  x.save(); x.translate(px, py); x.rotate(rot); x.scale(sx, 1);
+  x.drawImage(im, -w * ax, -h * ay, w, h);
+  x.restore();
 }
 
 function draw(t) {
-  const loop = t / DUR * Math.PI * 2;
-  const bg = x.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, BG[0]); bg.addColorStop(1, BG[1]);
-  x.fillStyle = bg; x.fillRect(0, 0, W, H);
-
-  glow(500 + 90 * Math.sin(loop), 420 + 60 * Math.cos(loop), 800, '79,209,255', .22);
-  glow(3300 + 70 * Math.cos(loop), 600 + 90 * Math.sin(loop), 950, '96,110,255', .28);
-  glow(1700, 2150 + 80 * Math.sin(loop), 900, '47,107,255', .18);
-
-  // Garis grid tipis
-  x.fillStyle = 'rgba(190,215,255,.08)';
-  for (let y = 1900; y >= 700; y -= 300) x.fillRect(360, y, 3120, 3);
-
-  const base = 1900, bw = 320, gap = 200, left = 460;
-  HEIGHTS.forEach((h, i) => {
-    const v = ease((t - .4 - i * .35) / 1.4) * (1 - ease((t - 11.5 - i * .2) / 1.5));
-    const px = left + i * (bw + gap), full = h * 1400;
-
-    // Kotak kosong
-    x.strokeStyle = 'rgba(160,200,255,.4)'; x.lineWidth = 5;
-    x.beginPath(); x.roundRect(px, base - full, bw, full, 24); x.stroke();
-
-    // Isi yang naik
-    if (v > .001) {
-      const g = x.createLinearGradient(0, base, 0, base - full);
-      g.addColorStop(0, BAR[0]); g.addColorStop(1, BAR[1]);
-      x.save();
-      x.beginPath(); x.roundRect(px, base - full, bw, full, 24); x.clip();
-      x.shadowColor = BAR[1]; x.shadowBlur = 60;
-      x.fillStyle = g;
-      x.fillRect(px, base - full * v, bw, full * v);
-      x.restore();
-    }
+  const a = t / DUR * TAU; // satu putaran penuh = loop mulus
+  x.clearRect(0, 0, W, H);
+  x.fillStyle = '#dfe8d8'; x.fillRect(0, 0, W, H);
+  if (img.bg) {
+    const k = Math.max(W / img.bg.width, H / img.bg.height);
+    const w = img.bg.width * k, h = img.bg.height * k;
+    x.drawImage(img.bg, (W - w) / 2, (H - h) / 2, w, h);
+  }
+  if (img.bunga) BUNGA.forEach((o, i) =>
+    put(img.bunga, o.x, o.y, o.s, .07 * Math.sin(a * 4 + i * 2), .5, 1));
+  if (img.pump) PUMPKIN.forEach((o, i) =>
+    put(img.pump, o.x, o.y, o.s, .08 * Math.sin(a * 6 + i * 2.5), .5, .92));
+  if (img.lady) {
+    const p = (t / DUR + .15) % 1, o = LADYBUG;
+    put(img.lady, -o.s + p * (W + o.s * 2), o.y + 12 * Math.sin(a * 20), o.s,
+        o.putar * Math.PI / 180 + .08 * Math.sin(a * 30));
+  }
+  if (img.kupu) KUPU.forEach((o, i) => {
+    const p = (t / DUR + o.fase) % 1;
+    put(img.kupu, o.x + 220 * Math.sin(a * 3 + i * 2), H + o.s - p * (H + o.s * 2), o.s,
+        .15 * Math.sin(a * 3 + i), .5, .5, .65 + .35 * Math.abs(Math.cos(a * 30 + i)));
   });
-
-  x.fillStyle = grain; x.fillRect(0, 0, W, H);
 }
 
 let raf, saving = false;
-draw(8);
+draw(0);
 
 c.onclick = () => {
   if (saving) return;
   cancelAnimationFrame(raf);
   const start = performance.now();
   const tick = now => {
-    draw(((now - start) / 1000) % DUR);
+    draw((Math.max(0, now - start) / 1000) % DUR);
     raf = requestAnimationFrame(tick);
   };
   raf = requestAnimationFrame(tick);
@@ -102,19 +117,20 @@ c.onclick = () => {
 
 document.getElementById('b').onclick = async () => {
   if (saving) return;
+  if (!img.bg) { s.textContent = 'Pilih background dulu.'; return; }
   if (!window.VideoEncoder || !window.Mp4Muxer) {
-    s.textContent = 'Belum bisa menyimpan. Buka di Chrome atau Edge di komputer dengan internet aktif.';
+    s.textContent = 'Buka di Chrome atau Edge di komputer dengan internet aktif.';
     return;
   }
   saving = true;
   cancelAnimationFrame(raf);
   try {
-    const cfg = { codec: 'avc1.640033', width: W, height: H, bitrate: 30e6, framerate: FPS };
+    const cfg = {codec:'avc1.640033', width:W, height:H, bitrate:30e6, framerate:FPS};
     if (!(await VideoEncoder.isConfigSupported(cfg)).supported)
       throw new Error('perangkat ini tidak mendukung H.264 4K');
     const muxer = new Mp4Muxer.Muxer({
       target: new Mp4Muxer.ArrayBufferTarget(),
-      video: { codec: 'avc', width: W, height: H, frameRate: FPS },
+      video: {codec:'avc', width:W, height:H, frameRate:FPS},
       fastStart: 'in-memory'
     });
     let failed = null;
@@ -126,24 +142,24 @@ document.getElementById('b').onclick = async () => {
     for (let i = 0; i < DUR * FPS; i++) {
       if (failed) throw failed;
       draw(i / FPS);
-      const f = new VideoFrame(c, { timestamp: i * 1e6 / FPS, duration: 1e6 / FPS });
-      enc.encode(f, { keyFrame: i % (FPS * 2) === 0 });
+      const f = new VideoFrame(c, {timestamp: i * 1e6 / FPS, duration: 1e6 / FPS});
+      enc.encode(f, {keyFrame: i % (FPS * 2) === 0});
       f.close();
       while (enc.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 5));
       if (i % 15 === 0) {
-        s.textContent = `Menyimpan ${Math.round(i / (DUR * FPS) * 100)}%`;
+        s.textContent = `Merender ${Math.round(i / (DUR * FPS) * 100)}%`;
         await new Promise(r => setTimeout(r));
       }
     }
     await enc.flush();
     muxer.finalize();
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([muxer.target.buffer], { type: 'video/mp4' }));
-    a.download = 'navy-bar-chart-loop-4k.mp4';
+    a.href = URL.createObjectURL(new Blob([muxer.target.buffer], {type:'video/mp4'}));
+    a.download = 'garden-autumn-loop-4k.mp4';
     a.click();
     s.textContent = 'MP4 tersimpan.';
   } catch (e) {
-    s.textContent = 'Gagal menyimpan: ' + e.message + '. Coba di Chrome komputer.';
+    s.textContent = 'Gagal: ' + e.message;
   }
   saving = false;
 };
