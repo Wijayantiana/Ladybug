@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagram Navy Motion</title>
+<style>
+body{margin:0;background:#050c1c;color:#dbe7ff;font:15px system-ui,sans-serif;text-align:center}
+canvas{width:100%;max-width:1100px;aspect-ratio:16/9;display:block;margin:auto;cursor:pointer}
+button{margin:14px;padding:12px 20px;border:0;border-radius:8px;background:#4fd1ff;color:#06122b;font-weight:600}
+</style>
+</head>
+<body>
+<canvas id="c" width="3840" height="2160"></canvas>
+<p id="s">Klik gambar untuk memutar animasi.</p>
+<button id="b">Simpan MP4 4K</button>
+
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.js"></script>
+<script>
+// Bagian yang boleh kamu ubah
+const BG = ['#06122b', '#102a5c'];              // navy gradasi
+const BAR = ['#2f6bff', '#6ee7ff'];             // warna batang (bawah, atas)
+const HEIGHTS = [.18, .27, .38, .50, .64, .80]; // tinggi tiap batang
+const DUR = 15, FPS = 30;
+
+const c = document.getElementById('c'), x = c.getContext('2d');
+const s = document.getElementById('s');
+const W = 3840, H = 2160;
+const ease = v => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+
+// Noise halus agar gradasi tidak bergaris
+const noise = document.createElement('canvas');
+noise.width = noise.height = 256;
+const nx = noise.getContext('2d'), img = nx.createImageData(256, 256);
+for (let i = 0; i < img.data.length; i += 4) {
+  img.data[i] = img.data[i+1] = img.data[i+2] = Math.random() * 255;
+  img.data[i+3] = 5;
+}
+nx.putImageData(img, 0, 0);
+const grain = x.createPattern(noise, 'repeat');
+
+function glow(cx, cy, r, rgb, a) {
+  const g = x.createRadialGradient(cx, cy, 0, cx, cy, r);
+  g.addColorStop(0, `rgba(${rgb},${a})`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  x.fillStyle = g;
+  x.fillRect(cx - r, cy - r, r * 2, r * 2);
+}
+
+function draw(t) {
+  const loop = t / DUR * Math.PI * 2;
+  const bg = x.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, BG[0]); bg.addColorStop(1, BG[1]);
+  x.fillStyle = bg; x.fillRect(0, 0, W, H);
+
+  glow(500 + 90 * Math.sin(loop), 420 + 60 * Math.cos(loop), 800, '79,209,255', .22);
+  glow(3300 + 70 * Math.cos(loop), 600 + 90 * Math.sin(loop), 950, '96,110,255', .28);
+  glow(1700, 2150 + 80 * Math.sin(loop), 900, '47,107,255', .18);
+
+  // Garis grid tipis
+  x.fillStyle = 'rgba(190,215,255,.08)';
+  for (let y = 1900; y >= 700; y -= 300) x.fillRect(360, y, 3120, 3);
+
+  const base = 1900, bw = 320, gap = 200, left = 460;
+  HEIGHTS.forEach((h, i) => {
+    const v = ease((t - .4 - i * .35) / 1.4) * (1 - ease((t - 11.5 - i * .2) / 1.5));
+    const px = left + i * (bw + gap), full = h * 1400;
+
+    // Kotak kosong
+    x.strokeStyle = 'rgba(160,200,255,.4)'; x.lineWidth = 5;
+    x.beginPath(); x.roundRect(px, base - full, bw, full, 24); x.stroke();
+
+    // Isi yang naik
+    if (v > .001) {
+      const g = x.createLinearGradient(0, base, 0, base - full);
+      g.addColorStop(0, BAR[0]); g.addColorStop(1, BAR[1]);
+      x.save();
+      x.beginPath(); x.roundRect(px, base - full, bw, full, 24); x.clip();
+      x.shadowColor = BAR[1]; x.shadowBlur = 60;
+      x.fillStyle = g;
+      x.fillRect(px, base - full * v, bw, full * v);
+      x.restore();
+    }
+  });
+
+  x.fillStyle = grain; x.fillRect(0, 0, W, H);
+}
+
+let raf, saving = false;
+draw(8);
+
+c.onclick = () => {
+  if (saving) return;
+  cancelAnimationFrame(raf);
+  const start = performance.now();
+  const tick = now => {
+    draw(((now - start) / 1000) % DUR);
+    raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+};
+
+document.getElementById('b').onclick = async () => {
+  if (saving) return;
+  if (!window.VideoEncoder || !window.Mp4Muxer) {
+    s.textContent = 'Belum bisa menyimpan. Buka di Chrome atau Edge di komputer dengan internet aktif.';
+    return;
+  }
+  saving = true;
+  cancelAnimationFrame(raf);
+  try {
+    const cfg = { codec: 'avc1.640033', width: W, height: H, bitrate: 30e6, framerate: FPS };
+    if (!(await VideoEncoder.isConfigSupported(cfg)).supported)
+      throw new Error('perangkat ini tidak mendukung H.264 4K');
+    const muxer = new Mp4Muxer.Muxer({
+      target: new Mp4Muxer.ArrayBufferTarget(),
+      video: { codec: 'avc', width: W, height: H, frameRate: FPS },
+      fastStart: 'in-memory'
+    });
+    let failed = null;
+    const enc = new VideoEncoder({
+      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+      error: e => { failed = e; }
+    });
+    enc.configure(cfg);
+    for (let i = 0; i < DUR * FPS; i++) {
+      if (failed) throw failed;
+      draw(i / FPS);
+      const f = new VideoFrame(c, { timestamp: i * 1e6 / FPS, duration: 1e6 / FPS });
+      enc.encode(f, { keyFrame: i % (FPS * 2) === 0 });
+      f.close();
+      while (enc.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 5));
+      if (i % 15 === 0) {
+        s.textContent = `Menyimpan ${Math.round(i / (DUR * FPS) * 100)}%`;
+        await new Promise(r => setTimeout(r));
+      }
+    }
+    await enc.flush();
+    muxer.finalize();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([muxer.target.buffer], { type: 'video/mp4' }));
+    a.download = 'navy-bar-chart-loop-4k.mp4';
+    a.click();
+    s.textContent = 'MP4 tersimpan.';
+  } catch (e) {
+    s.textContent = 'Gagal menyimpan: ' + e.message + '. Coba di Chrome komputer.';
+  }
+  saving = false;
+};
+</script>
+</body>
+</html>
